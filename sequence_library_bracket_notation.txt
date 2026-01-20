@@ -1,0 +1,14 @@
+Combinatorial Library Bracket Notation:
+[VS][TS][DA][EP][EV][LE][LR][EK][AQ][RV]
+
+Instructions:
+Each bracket [] contains amino acids for that position (1-10).
+To generate sequences, take one amino acid from each bracket.
+Total possible sequences: 1024
+Example sequences:
+  VTDEELLEAR
+  VTDEELLEAV
+  VTDEELLEQR
+  VTDEELLEQV
+  VTDEELLKAR
+  ...

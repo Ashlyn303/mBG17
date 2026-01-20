@@ -1,0 +1,364 @@
+#%%
+import pandas as pd
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import OneHotEncoder
+from sklearn.model_selection import train_test_split, KFold, cross_val_score
+from sklearn.metrics import mean_squared_error, r2_score
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+
+# Image settings
+size = 25
+plt.rc('axes', titlesize=size)
+plt.rc('axes', labelsize=size)
+plt.rc('xtick', labelsize=size)
+plt.rc('ytick', labelsize=size)
+plt.rc('legend', fontsize=size)
+plt.rc('figure', titlesize=size)
+plt.rc('xtick.major', width=3)
+plt.rc('ytick.major', width=3)
+plt.rc('xtick.major', size=8)
+plt.rc('ytick.major', size=8)
+plt.rc('xtick.minor', width=1.5)
+plt.rc('ytick.minor', width=1.5)
+plt.rc('xtick.minor', size=4)
+plt.rc('ytick.minor', size=4)
+mpl.rcParams['axes.linewidth'] = 2
+mpl.rcParams['lines.linewidth'] = 3
+mpl.rcParams['lines.markersize'] = 10
+
+# Load data from CSV
+data_path = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/mBG17_BB2/sequence_results/chain_b_sequence_analysis.csv'
+output_dir = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/mBG17_BB2/sequence_results/'
+
+data = pd.read_csv(data_path)
+sequences = data['chain_b_sequence'].values
+plddt_values = data['mean_plddt'].values
+
+# Define baseline value
+baseline = np.mean(plddt_values)
+print(f"Baseline pLDDT value: {baseline:.2f}")
+
+# One-hot encode sequences
+aa_list = list('ACDEFGHIKLMNPQRSTVWY')
+
+# Function to encode sequences with one-hot encoders
+def encode_sequences(sequences, train_encoders=None):
+    """
+    Encode sequences using one-hot encoding for individual positions and pairs.
+    If train_encoders is None, create new encoders; otherwise use provided encoders.
+    
+    Returns:
+        - X: encoded features
+        - feature_names: names of features
+        - position_encoders: encoders for positions (if created)
+        - pair_encoders: encoders for pairs (if created)
+    """
+    # Initialize encoders if not provided (training mode)
+    if train_encoders is None:
+        position_encoders = []
+        pair_encoders = []
+        train_mode = True
+    else:
+        position_encoders, pair_encoders = train_encoders
+        train_mode = False
+    
+    # Convert sequences to numeric features for individual positions
+    seq_chars = [[seq[i] for seq in sequences] for i in range(len(sequences[0]))]
+    encoded_positions = []
+    
+    for i, pos_chars in enumerate(seq_chars):
+        if train_mode:
+            # Create encoder with handle_unknown='ignore' to handle unseen categories
+            pos_encoder = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+            # Use all possible amino acids to ensure every category is known
+            sample_data = [[aa] for aa in aa_list]
+            pos_encoder.fit(sample_data)  
+            encoded = pos_encoder.transform([[char] for char in pos_chars])
+            position_encoders.append(pos_encoder)
+        else:
+            pos_encoder = position_encoders[i]
+            encoded = pos_encoder.transform([[char] for char in pos_chars])
+        encoded_positions.append(encoded)
+    
+    # Convert sequences to numeric features for consecutive position pairs
+    seq_pairs = [[seq[i:i+2] for seq in sequences] for i in range(len(sequences[0])-1)]
+    encoded_pairs = []
+    
+    for i, pair_chars in enumerate(seq_pairs):
+        if train_mode:
+            # Create encoder with handle_unknown='ignore' to handle unseen categories
+            pair_encoder = OneHotEncoder(sparse_output=False, handle_unknown='ignore')
+            # Generate all possible amino acid pairs to ensure every category is known
+            all_pairs = [aa1+aa2 for aa1 in aa_list for aa2 in aa_list]
+            sample_data = [[pair] for pair in all_pairs]
+            pair_encoder.fit(sample_data)
+            encoded = pair_encoder.transform([[chars] for chars in pair_chars])
+            pair_encoders.append(pair_encoder)
+        else:
+            pair_encoder = pair_encoders[i]
+            encoded = pair_encoder.transform([[chars] for chars in pair_chars])
+        encoded_pairs.append(encoded)
+    
+    # Combine all features horizontally (individual positions and pairs)
+    X_individual = np.hstack(encoded_positions)
+    X_pairs = np.hstack(encoded_pairs)
+    X = np.hstack([X_individual, X_pairs])
+    
+    # Create feature names for both individual positions and pairs
+    feature_names_individual = [f'pos{i+1}_{aa}' for i in range(10) for aa in aa_list]
+    feature_names_pairs = [f'pos{i+1}{i+2}_{aa1}{aa2}' for i in range(9) 
+                          for aa1 in aa_list for aa2 in aa_list]
+    feature_names = feature_names_individual + feature_names_pairs
+    
+    if train_mode:
+        return X, feature_names, (position_encoders, pair_encoders)
+    else:
+        return X, feature_names
+
+# Print dataset size
+print(f"Total number of sequences: {len(sequences)}")
+
+# Split data into training and testing sets (80% train, 20% test)
+X_sequences_train, X_sequences_test, y_train, y_test = train_test_split(
+    sequences, plddt_values, test_size=0.2, random_state=42)
+
+print(f"Training set size: {len(X_sequences_train)}")
+print(f"Test set size: {len(X_sequences_test)}")
+
+# Encode training sequences and create encoders
+X_train, feature_names, encoders = encode_sequences(X_sequences_train)
+position_encoders, pair_encoders = encoders
+
+# Encode test sequences using encoders fitted on training data
+X_test, _ = encode_sequences(X_sequences_test, train_encoders=encoders)
+
+# Verify encoding dimensions
+print(f"Training feature matrix shape: {X_train.shape}")
+print(f"Test feature matrix shape: {X_test.shape}")
+print(f"Number of features: {len(feature_names)}")
+
+# Center target values around baseline for training
+y_train_centered = y_train - baseline
+y_test_centered = y_test - baseline
+
+# Perform k-fold cross-validation on training data
+kf = KFold(n_splits=5, shuffle=True, random_state=42)
+reg_cv = LinearRegression(fit_intercept=False)
+
+# Get cross-validation scores
+cv_scores = cross_val_score(reg_cv, X_train, y_train_centered, 
+                           cv=kf, scoring='r2')
+mse_scores = -cross_val_score(reg_cv, X_train, y_train_centered,
+                             cv=kf, scoring='neg_mean_squared_error')
+
+print("\nCross-Validation Results:")
+print(f"R² scores: {cv_scores}")
+print(f"Mean R²: {np.mean(cv_scores):.3f} ± {np.std(cv_scores):.3f}")
+print(f"MSE scores: {mse_scores}")
+print(f"Mean MSE: {np.mean(mse_scores):.3f} ± {np.std(mse_scores):.3f}")
+
+# Train final model on entire training set
+reg = LinearRegression(fit_intercept=False)
+reg.fit(X_train, y_train_centered)
+
+# Evaluate on test set
+y_test_pred = reg.predict(X_test) + baseline
+test_r2 = r2_score(y_test, y_test_pred)
+test_mse = mean_squared_error(y_test, y_test_pred)
+
+print("\nTest Set Performance:")
+print(f"R²: {test_r2:.3f}")
+print(f"MSE: {test_mse:.3f}")
+print(f"RMSE: {np.sqrt(test_mse):.3f}")
+
+# Get predictions for all data for visualization
+X_all, _ = encode_sequences(sequences, train_encoders=encoders)
+y_all_pred = reg.predict(X_all) + baseline
+
+# Print the linear regression equation (only significant coefficients)
+print("\nLinear Regression Equation:")
+print("pLDDT = ", end="")
+coef_threshold = 0.01  # Threshold for significant coefficients
+significant_terms = 0
+
+for i, coef in enumerate(reg.coef_):
+    if abs(coef) > coef_threshold:
+        print(f"{coef:+.3f}*{feature_names[i]} ", end="")
+        significant_terms += 1
+        if significant_terms % 3 == 0:  # Line break every few terms for readability
+            print("\n       ", end="")
+
+print(f"+ {baseline:.2f}")  # Print baseline term
+
+# Create hexbin plot comparing actual vs predicted pLDDT
+plt.figure(figsize=(12, 8))
+
+# Create scatter plots for train and test data
+plt.scatter(y_train, reg.predict(X_train) + baseline, 
+           alpha=0.6, label='Training data', c='blue')
+plt.scatter(y_test, y_test_pred, 
+           alpha=0.8, label='Test data', c='red')
+
+# Add diagonal line for perfect prediction
+min_val = min(np.min(plddt_values), np.min(y_all_pred))
+max_val = max(np.max(plddt_values), np.max(y_all_pred))
+plt.plot([min_val, max_val], [min_val, max_val], 'k--', lw=2,
+         label='Perfect prediction')
+
+plt.xlabel('Actual pLDDT')
+plt.ylabel('Predicted pLDDT')
+plt.title('Linear Regression Results (Train/Test Split)', pad=15)
+
+# Add text with R2 values
+plt.text(0.05, 0.95, f'Training R² = {r2_score(y_train, reg.predict(X_train) + baseline):.3f}',
+         transform=plt.gca().transAxes,
+         bbox=dict(facecolor='white', alpha=0.8, edgecolor='none'),
+         verticalalignment='top',
+         fontsize=size-5)
+plt.text(0.05, 0.89, f'Test R² = {test_r2:.3f}',
+         transform=plt.gca().transAxes,
+         bbox=dict(facecolor='white', alpha=0.8, edgecolor='none'),
+         verticalalignment='top',
+         fontsize=size-5)
+
+plt.legend(fontsize=size-5)
+plt.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.savefig(f'{output_dir}/linear_regression_train_test_split.png',
+            dpi=300, bbox_inches='tight')
+
+# Function to predict pLDDT for new sequences
+def predict_plddt(sequence, return_features=False):
+    """
+    Predict pLDDT for a given sequence using the trained model.
+    
+    Args:
+        sequence (str): A 10-character amino acid sequence
+        return_features (bool): If True, return feature matrix along with prediction
+        
+    Returns:
+        float: Predicted pLDDT value
+        (optional) feature matrix if return_features=True
+    """
+    if len(sequence) != 10:
+        raise ValueError("Sequence must be exactly 10 characters long")
+    
+    # Check if all characters are valid amino acids
+    valid_aas = set(aa_list)
+    if not all(aa in valid_aas for aa in sequence):
+        raise ValueError(f"Sequence contains invalid amino acids. Valid amino acids are: {','.join(aa_list)}")
+    
+    # Convert sequence to one-hot encoding for individual positions
+    seq_chars = [[sequence[i]] for i in range(10)]
+    encoded_positions = []
+    for i, pos_chars in enumerate(seq_chars):
+        pos_encoded = position_encoders[i].transform([[char] for char in pos_chars])
+        encoded_positions.append(pos_encoded)
+    
+    # Convert sequence to one-hot encoding for consecutive pairs
+    seq_pairs = [[sequence[i:i+2]] for i in range(9)]
+    encoded_pairs = []
+    for i, pair in enumerate(seq_pairs):
+        # Ensure we're passing the whole pair, not just the first character
+        pair_encoded = pair_encoders[i].transform([[pair[0]]])
+        encoded_pairs.append(pair_encoded)
+    
+    # Combine all features
+    X_individual_new = np.hstack(encoded_positions)
+    X_pairs_new = np.hstack(encoded_pairs)
+    X_new = np.hstack([X_individual_new, X_pairs_new])
+    
+    # Make prediction
+    prediction = reg.predict(X_new)[0] + baseline
+    
+    if return_features:
+        return prediction, X_new
+    else:
+        return prediction
+
+# Example usage - predict pLDDT for test sequences
+test_sequences = [
+    "DDFSKQLQQS",  # Example sequence 1
+    "MDVGKLYQEA",  # Example sequence 2
+    "SDPGKQYQNS"   # Example sequence 3
+]
+
+# Try test sequences
+print("\nPredictions for test sequences:")
+for seq in test_sequences:
+    pred = predict_plddt(seq)
+    print(f"Sequence: {seq} -> Predicted pLDDT: {pred:.2f}")
+
+# Optional: Analysis of feature importance
+print("\nTop 10 most influential features (absolute coefficient value):")
+coef_importance = [(feature_names[i], coef) for i, coef in enumerate(reg.coef_)]
+coef_importance.sort(key=lambda x: abs(x[1]), reverse=True)
+
+for feature, coef in coef_importance[:10]:
+    print(f"{feature}: {coef:+.3f}")
+
+# Add LIME-based explainability for individual predictions
+print("\n\nAdding LIME explainability for predicting pLDDT values:")
+try:
+    from lime.lime_tabular import LimeTabularExplainer
+    
+    # Create a LIME explainer for sequence features
+    # First, combine all training data
+    X_all_train = X_train
+    feature_names_array = np.array(feature_names)
+    
+    # Create the explainer
+    explainer = LimeTabularExplainer(
+        X_all_train, 
+        feature_names=feature_names,
+        class_names=['pLDDT_contribution'],
+        mode='regression'
+    )
+    
+    # Function to explain a prediction for a specific sequence
+    def explain_prediction(sequence):
+        """Explain the factors contributing to a prediction for a given sequence"""
+        pred, features = predict_plddt(sequence, return_features=True)
+        
+        # Get explanation
+        explanation = explainer.explain_instance(
+            features[0], 
+            reg.predict, 
+            num_features=10
+        )
+        
+        print(f"\nExplanation for sequence: {sequence}")
+        print(f"Predicted pLDDT: {pred:.2f}")
+        print("\nTop contributing features:")
+        
+        # Get feature contributions
+        feature_weights = explanation.as_list()
+        for feature, weight in feature_weights:
+            print(f"  {feature}: {weight:+.3f}")
+        
+        return explanation
+    
+    # Example: explain a prediction for a test sequence
+    if len(test_sequences) > 0:
+        explanation = explain_prediction(test_sequences[0])
+    
+except ImportError:
+    print("LIME package not installed. To use LIME for explainability, install it with:")
+    print("pip install lime")
+
+# Calculate and print the range of possible pLDDT values
+min_pred = np.min(y_all_pred)
+max_pred = np.max(y_all_pred)
+min_actual = np.min(plddt_values)
+max_actual = np.max(plddt_values)
+
+print(f"\npLDDT ranges:")
+print(f"Model predictions: [{min_pred:.2f} to {max_pred:.2f}]")
+print(f"Actual observed: [{min_actual:.2f} to {max_actual:.2f}]")
+
+print(f"\nEffects relative to baseline ({baseline:.2f}):")
+print(f"Prediction range: [{min_pred-baseline:.2f} to {max_pred-baseline:.2f}]")
+print(f"Observed range: [{min_actual-baseline:.2f} to {max_actual-baseline:.2f}]")
+#%%

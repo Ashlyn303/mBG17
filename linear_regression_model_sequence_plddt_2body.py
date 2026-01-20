@@ -1,0 +1,236 @@
+#%%
+import pandas as pd
+import numpy as np
+from sklearn.linear_model import LinearRegression
+from sklearn.preprocessing import OneHotEncoder
+import matplotlib.pyplot as plt
+import matplotlib as mpl
+
+# Image settings
+size = 25
+plt.rc('axes', titlesize=size)
+plt.rc('axes', labelsize=size)
+plt.rc('xtick', labelsize=size)
+plt.rc('ytick', labelsize=size)
+plt.rc('legend', fontsize=size)
+plt.rc('figure', titlesize=size)
+plt.rc('xtick.major', width=3)
+plt.rc('ytick.major', width=3)
+plt.rc('xtick.major', size=8)
+plt.rc('ytick.major', size=8)
+plt.rc('xtick.minor', width=1.5)
+plt.rc('ytick.minor', width=1.5)
+plt.rc('xtick.minor', size=4)
+plt.rc('ytick.minor', size=4)
+mpl.rcParams['axes.linewidth'] = 2
+mpl.rcParams['lines.linewidth'] = 3
+mpl.rcParams['lines.markersize'] = 10
+
+# Load data from CSV
+# data_path = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/mBG17_old/out.mBG17_comb_library_LIB1_001_figure/LIB0_LIB1_LIB2_sequence_plddt_results.csv'
+# output_dir = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/tem_folder_test_linear_regression'
+data_path = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/mBG17_new/sequence_results/chain_b_sequence_analysis.csv'
+output_dir = '/Users/szu-hsuan/Dropbox/CSU/Tagteam/mBG17/mBG17_new/sequence_results/'
+
+data = pd.read_csv(data_path)
+sequences = data['chain_b_sequence'].values
+plddt_values = data['mean_plddt'].values
+
+# One-hot encode sequences
+aa_list = list('ACDEFGHIKLMNPQRSTVWY')
+# Create and store encoders for each position and pair
+position_encoders = []
+pair_encoders = []
+
+# Convert sequences to numeric features for individual positions
+seq_chars = [[seq[i] for seq in sequences] for i in range(len(sequences[0]))]
+encoded_positions = []
+for pos_chars in seq_chars:
+    pos_encoder = OneHotEncoder(sparse_output=False)
+    encoded = pos_encoder.fit_transform([[char] for char in pos_chars])
+    encoded_positions.append(encoded)
+    position_encoders.append(pos_encoder)
+
+# Convert sequences to numeric features for consecutive position pairs
+seq_pairs = [[seq[i:i+2] for seq in sequences] for i in range(len(sequences[0])-1)]
+encoded_pairs = []
+for pair_chars in seq_pairs:
+    pair_encoder = OneHotEncoder(sparse_output=False)
+    encoded = pair_encoder.fit_transform([[chars] for chars in pair_chars])
+    encoded_pairs.append(encoded)
+    pair_encoders.append(pair_encoder)
+
+# Combine all features horizontally (individual positions and pairs)
+X_individual = np.hstack(encoded_positions)
+X_pairs = np.hstack(encoded_pairs)
+X = np.hstack([X_individual, X_pairs])
+
+# Create feature names for both individual positions and pairs
+feature_names_individual = [f'pos{i+1}_{aa}' for i in range(10) for aa in aa_list]
+feature_names_pairs = [f'pos{i+1}{i+2}_{aa1}{aa2}' for i in range(9) 
+                      for aa1 in aa_list for aa2 in aa_list]
+feature_names = feature_names_individual + feature_names_pairs
+
+y = plddt_values - 77.84  # Subtract baseline from target values
+
+# Fit linear regression with fixed intercept
+reg = LinearRegression(fit_intercept=False)
+reg.fit(X, y)  # Fit on the centered data
+
+# Calculate predictions and R2 score
+y_pred = reg.predict(X) + 77.84  # Add baseline back for predictions
+r2 = 1 - np.sum((plddt_values - y_pred)**2) / np.sum((plddt_values - np.mean(plddt_values))**2)
+
+# Print the linear regression equation
+print("\nLinear Regression Equation:")
+print("pLDDT = ", end="")
+for i, coef in enumerate(reg.coef_):
+    if abs(coef) > 0.01:  # Only print significant coefficients
+        print(f"{coef:+.3f}*{feature_names[i]} ", end="")
+print(f"+ 77.84")  # Print baseline term
+
+# Create hexbin plot
+plt.figure(figsize=(10, 6))
+
+# Create hexbin plot with colormap showing density
+hexbin = plt.hexbin(y+77.84, y_pred, gridsize=30, cmap='viridis',
+                   mincnt=1, bins='log')  # Use log scale for better color distribution
+plt.colorbar(hexbin, label='log$_{10}$N [Data points]')
+
+# Add diagonal line
+plt.plot([y.min()+77.84, y.max()+77.84], [y.min()+77.84, y.max()+77.84], 'r--', lw=2,
+         label='Perfect prediction')
+
+plt.xlabel('Actual pLDDT')
+plt.ylabel('Predicted pLDDT')
+plt.title('Linear Regression Results (Individual + Pair Features)', pad=15)
+
+# Add text with R2 value
+plt.text(0.05, 0.95, f'R² = {r2:.3f}',
+         transform=plt.gca().transAxes,
+         bbox=dict(facecolor='white', alpha=0.8, edgecolor='none'),
+         verticalalignment='top',
+         fontsize=size)
+
+plt.legend()
+plt.grid(True, alpha=0.3)
+plt.tight_layout()
+plt.savefig(f'{output_dir}/linear_regression_results_with_pairs.png',
+            dpi=300, bbox_inches='tight')
+
+def predict_plddt(sequence):
+    """
+    Predict pLDDT for a given sequence using both individual and pair features.
+    
+    Args:
+        sequence (str): A 10-character amino acid sequence
+        
+    Returns:
+        float: Predicted pLDDT value
+    """
+    if len(sequence) != 10:
+        raise ValueError("Sequence must be exactly 10 characters long")
+    
+    # Check if all characters are valid amino acids
+    valid_aas = set(aa_list)
+    if not all(aa in valid_aas for aa in sequence):
+        raise ValueError(f"Sequence contains invalid amino acids. Valid amino acids are: {','.join(aa_list)}")
+    
+    # Convert sequence to one-hot encoding for individual positions
+    seq_chars = [[sequence[i]] for i in range(10)]
+    encoded_positions = []
+    for i, pos_chars in enumerate(seq_chars):
+        pos_encoded = position_encoders[i].transform([[char] for char in pos_chars])
+        encoded_positions.append(pos_encoded)
+    
+    # Convert sequence to one-hot encoding for consecutive pairs
+    seq_pairs = [[sequence[i:i+2]] for i in range(9)]
+    encoded_pairs = []
+    for i, pair in enumerate(seq_pairs):
+        pair_encoded = pair_encoders[i].transform([[pair[0]]])
+        encoded_pairs.append(pair_encoded)
+    
+    # Combine all features
+    X_individual_new = np.hstack(encoded_positions)
+    X_pairs_new = np.hstack(encoded_pairs)
+    X_new = np.hstack([X_individual_new, X_pairs_new])
+    
+    # Make prediction
+    prediction = reg.predict(X_new)[0] + 77.84
+    
+    return prediction
+
+# Example usage:
+test_sequences = [
+    "DDFSKQLQQS",  # Example sequence 1
+    "MDVGKLYQEA",  # Example sequence 2
+    "SDPGKQYQNS"   # Example sequence 3
+]
+
+print("\nPredictions for test sequences:")
+for seq in test_sequences:
+    pred = predict_plddt(seq)
+    print(f"Sequence: {seq} -> Predicted pLDDT: {pred:.2f}")
+
+# Interactive prediction
+# while True:
+#     print("\nEnter a 10-character amino acid sequence (or 'q' to quit):")
+#     sequence = input().strip().upper()
+    
+#     if sequence.lower() == 'q':
+#         break
+        
+#     try:
+#         pred = predict_plddt(sequence)
+#         print(f"Predicted pLDDT: {pred:.2f}")
+#     except ValueError as e:
+#         print(f"Error: {e}")
+#         print("Please ensure your sequence is exactly 10 characters long and contains only valid amino acids")
+
+# Create a summary of position-specific and pair-specific amino acid effects
+print("\nPosition-specific and pair-specific amino acid effects on pLDDT:")
+coefficients = reg.coef_
+
+# Individual position effects
+position_effects = {}
+for i, (feature, coef) in enumerate(zip(feature_names_individual, coefficients[:len(feature_names_individual)])):
+    pos, aa = feature.split('_')
+    if pos not in position_effects:
+        position_effects[pos] = []
+    position_effects[pos].append((aa, coef))
+
+# Print individual position effects
+print("\nIndividual Position Effects:")
+for pos in sorted(position_effects.keys()):
+    print(f"\n{pos} effects:")
+    effects = sorted(position_effects[pos], key=lambda x: abs(x[1]), reverse=True)
+    mean_effect = np.mean([effect for _, effect in effects])
+    for aa, effect in effects:
+        if abs(effect) > 0.01:
+            # Calculate absolute effect on pLDDT value
+            plddt_effect = effect + 77.84
+            print(f"  {aa}: {effect:+.3f} pLDDT (pLDDT value: {plddt_effect:.3f})")
+
+# Pair effects
+print("\nConsecutive Pair Effects:")
+pair_effects = {}
+pair_coefficients = coefficients[len(feature_names_individual):]
+for i, (feature, coef) in enumerate(zip(feature_names_pairs, pair_coefficients)):
+    if abs(coef) > 0.01:  # Only show significant effects
+        print(f"{feature}: {coef:+.3f} pLDDT")
+
+# Calculate and print the range of possible pLDDT values
+y_pred_all = reg.predict(X) + 77.84
+min_pred = np.min(y_pred_all)
+max_pred = np.max(y_pred_all)
+min_actual = np.min(plddt_values)
+max_actual = np.max(plddt_values)
+
+print(f"\npLDDT ranges:")
+print(f"Model predictions: [{min_pred:.2f} to {max_pred:.2f}]")
+print(f"Actual observed: [{min_actual:.2f} to {max_actual:.2f}]")
+
+print(f"\nEffects relative to baseline (77.84):")
+print(f"Prediction range: [{min_pred-77.84:.2f} to {max_pred-77.84:.2f}]")
+print(f"Observed range: [{min_actual-77.84:.2f} to {max_actual-77.84:.2f}]")
+#%%

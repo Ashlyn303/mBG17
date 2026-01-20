@@ -1,0 +1,12 @@
+MMalign Combinatorial Library Bracket Notation:
+Best 10 consecutive positions: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11] (1-indexed)
+[A][E][L][L][E][E][E][T][V][Y]
+
+Instructions:
+Each bracket [] contains amino acids for that position.
+To generate sequences, take one amino acid from each bracket.
+Total possible sequences: 1
+Positions correspond to the best 10 consecutive positions from MMalign.
+
+Example final sequences (gaps removed):
+  AELLEEETVY

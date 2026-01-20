@@ -1,0 +1,14 @@
+Combinatorial Library Bracket Notation:
+[S][IMKVRLY][Q][EAQ][DW][LI][E][AKQ][LKMR][EAYTQSFHP]
+
+Instructions:
+Each bracket [] contains amino acids for that position (1-10).
+To generate sequences, take one amino acid from each bracket.
+Total possible sequences: 9072
+Example sequences:
+  SIQEDLEALE
+  SIQEDLEALA
+  SIQEDLEALY
+  SIQEDLEALT
+  SIQEDLEALQ
+  ...

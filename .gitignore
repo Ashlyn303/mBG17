@@ -1,0 +1,14 @@
+# Python folders
+__pycache__/
+*.pyc
+.env
+
+# Large Biological Data
+*.pdb
+*.fasta
+*.csv
+
+# Conda/Local Environments
+env/
+venv/
+.conda/
